@@ -183,7 +183,7 @@ while True:
 ### 禁止重复n-gram
 no-repeat-ngram的含义是禁止重复n-gram，n-gram表示长度为n的序列，可以是词，也可以是字母，在大模型场景中指的就是token，即长度为n的token序列不允许出现重复。它是绝对“不允许出现”，但不管是代码，还是创意文本，都存在重复但是需要输出的场景，因此no-repeat-ngram方法在大模型时代已经基本不被采用了。但它的实现比较简单，思路有可借鉴之处，也切合本文主题（置-inf），因此我们还是学习一下它的方法。
 
-首先提前设置一个常数n，表示禁止重复的序列长度。在实际使用中一般取值3或4。5以上的值一般较难触发，意义不大。依然是在大模型推理时，每次新生成logits值之后处理：
+首先提前设置一个常数n，表示禁止重复的序列长度。在实际使用中一般取值3或4。6以上的值一般较难触发，意义不大。依然是在大模型推理时，每次新生成logits值之后处理：
 
 1. 取模型最后生成的，长度为n-1的token子序列，这个子序列起名叫前缀。
 2. 在模型生成的序列中，查找是否存在与前缀序列相同的子token序列（除了最后的那个，那就是前缀序列自己）。
@@ -202,19 +202,27 @@ no-repeat-ngram方法实际应该怎么求解呢？首先我想到的方法就�
 ```python
 N = 4
 # 输出token序列
-output_token = []
+output_token_ids = []
 
 # 单次输出token时，no-repeat-ngram方法的处理函数
 def no_repeat_ngram(logits):
-  L = len(output_token)
+  L = len(output_token_ids)
   # 输出序列长度小于N时不处理
-  if L < N:
-    return []
-  # 生成前缀序列
-  prefix = output_token[L - N:]
-  for i in renge(L):
-
-
+  if L < N: return
+  # 前缀序列起始下标
+  prefixIndex = L - N + 1
+  # 遍历每个子串
+  for i in range(L - N + 1):
+    flag = False
+    # 判断子串的前N-1个元素是否与前缀序列匹配
+    for j in range(N - 1):
+      if output_token_ids[prefixIndex + j] != output_token_ids[i + j]:
+        flag = True
+        break
+    # 不匹配
+    if flag: continue
+    # 匹配则对应的logit值设置为-inf
+    logits[output_token_ids[i + N - 1]] = -torch.inf
 
 while True:
   # 生成logits
@@ -224,27 +232,30 @@ while True:
   # 获取tokenId
   token_id = get_token(logits)
   # 放入输出序列
-  output_token.append(token_id)
+  output_token_ids.append(token_id)
   # 符合条件则终止输出token
-  if isEnd(output_token):
-    break
+  if isEnd(output_token_ids): break
 ```
 
+方法的关键是使用了一个二层循环，用下标判断子串是否匹配，使用这种方法，可以不用创建任何数组，空间占用非常高效。不考虑输入数据本身的空间时（即使不开启本方法也要占用空间，因此不考虑这部分），对应时间和空间复杂度为：
 
-todo 伪代码
+* 时间复杂度 平均 O(M·L) 最坏 O(M·L·N)
+* 时间复杂度 N看作常数 O(M·L)
+* 空间复杂度 O(1)
 
-这种方法需要的时间复杂度和空间复杂度为：
+由于no-repeat-ngram方法本身就是为了避免重复出现而设置的，因此最坏情况不会出现，绝大部分场景在第一个第二个就不匹配了。因此平均场景下时间复杂度不用考虑N。再者N的值通常很小，不会设置6以上的值，因此N可以看作常数。
 
-todo 复杂度
+注意观察上面的代码，我们发现这个任务实际上就是子串匹配任务，这个任务是有很多复杂度优化算法的，例如上学时学过的KMP方法等。这些优化算法可以将较坏场景下单个token生成时的时间复杂度从 O(L·N) 降低为 O(L+N)。我们以KMP算法为例，列举一下复杂度：
 
-可以看到，这个任务实际上就是子串匹配，这个任务是有成熟的时间复杂度优化算法的，比如KMP（找下别的）。
+* 时间复杂度 平均 O(M·L) 最坏 O(M*(L+N))
+* 时间复杂度 N看作常数 O(M·L)
+* 空间复杂度 O(N)
+* 空间复杂度 N看作常数 O(1)
 
-todo 伪代码
-
-todo 复杂度
+部分场景确实有优化，但由于N较小，而且大多数情况下不会触发重复，再加上no-repeat-ngram方法本身就避免了最坏场景，因此这些优化算法的效果有限，部分场景甚至会导致性能下降。实际推理引擎也没有采用这些子串匹配优化算法来处理。
 
 ### 增量索引+hash方法
-
+切片是 C 层操作，一次性复制 N-1 个指针；切片比手写内层循环快几倍。
 
 但事实上使用的是增量子串构建+hash方法匹配。这个方法的伪代码：
 
