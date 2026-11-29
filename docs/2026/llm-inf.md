@@ -180,13 +180,13 @@ while True:
 另外transformers不一样的一点是，transformers中的max_length配置指的是输入问题（+对话上下文）和回答一起的总长度，而其它推理引擎使用的max_tokens配置一般都指的是纯输出长度。transformers如果希望指定纯输出长度，需要使用max_new_tokens配置。
 
 ## no-repeat-ngram
-### 方法介绍
+### 禁止重复n-gram
 no-repeat-ngram的含义是禁止重复n-gram，n-gram表示长度为n的序列，可以是词，也可以是字母，在大模型场景中指的就是token，即长度为n的token序列不允许出现重复。它是绝对“不允许出现”，但不管是代码，还是创意文本，都存在重复但是需要输出的场景，因此no-repeat-ngram方法在大模型时代已经基本不被采用了。但它的实现比较简单，思路有可借鉴之处，也切合本文主题（置-inf），因此我们还是学习一下它的方法。
 
 首先提前设置一个常数n，表示禁止重复的序列长度。在实际使用中一般取值3或4。5以上的值一般较难触发，意义不大。依然是在大模型推理时，每次新生成logits值之后处理：
 
-1. 取模型最后生成的，长度为n-1的token序列。
-2. 在模型生成的序列中，查找是否存在这个长度为n-1的重复的子token序列（除了最后生成的那个，那就是它自己）。
+1. 取模型最后生成的，长度为n-1的token子序列，这个子序列起名叫前缀。
+2. 在模型生成的序列中，查找是否存在与前缀序列相同的子token序列（除了最后的那个，那就是前缀序列自己）。
 3. 如果能找到，则将重复的子token序列的后面一个token记录下来，最后形成一张token表。
 4. 将这个token表中对应token的logit值设置为-inf，使其无法被选中，最后也就无法生成长度为n的重复token序列。
 
@@ -196,8 +196,40 @@ no-repeat-ngram的含义是禁止重复n-gram，n-gram表示长度为n的序列�
 
 可以看到，方法确实非常简单，实际的效果就是“根本不允许长度为n的重复子串出现”。这种硬性屏蔽太过严厉，并不符合应用场景要求。因此模型一般使用之前介绍过的惩罚项来优化模型输出重复内容的问题。惩罚项虽然也降低模型输出重复内容的概率，但并不会完全禁止，是“软性惩罚”，在应用中比no-repeat-ngram要更合理。
 
-### 算法优化
+### 下标匹配方法
 no-repeat-ngram方法实际应该怎么求解呢？首先我想到的方法就是，每次生成token时，从输出序列头开始，一个子串一个子串的向后匹配，注意匹配时是在原串上进行遍历，无需创建新子串。设输出序列长度为L，生成token次数为M，no-repeat-ngram方法的n值为N。伪代码如下：
+
+```python
+N = 4
+# 输出token序列
+output_token = []
+
+# 单次输出token时，no-repeat-ngram方法的处理函数
+def no_repeat_ngram(logits):
+  L = len(output_token)
+  # 输出序列长度小于N时不处理
+  if L < N:
+    return []
+  # 生成前缀序列
+  prefix = output_token[L - N:]
+  for i in renge(L):
+
+
+
+while True:
+  # 生成logits
+  logits = gen_logits()
+  # 禁止重复n-gram
+  no_repeat_ngram(logits)
+  # 获取tokenId
+  token_id = get_token(logits)
+  # 放入输出序列
+  output_token.append(token_id)
+  # 符合条件则终止输出token
+  if isEnd(output_token):
+    break
+```
+
 
 todo 伪代码
 
@@ -211,6 +243,9 @@ todo 伪代码
 
 todo 复杂度
 
+### 增量索引+hash方法
+
+
 但事实上使用的是增量子串构建+hash方法匹配。这个方法的伪代码：
 
 todo 伪代码
@@ -222,6 +257,9 @@ todo 复杂度
 todo 复杂度
 
 由于xx原因，最后用xx方法
+
+GPU优化？
+
 
 ## 禁用词字典树
 包含AC自动机？
