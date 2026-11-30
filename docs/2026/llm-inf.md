@@ -196,7 +196,7 @@ no-repeat-ngram的含义是禁止重复n-gram，n-gram表示长度为n的序列�
 
 可以看到，方法确实非常简单，实际的效果就是“根本不允许长度为n的重复子串出现”。这种硬性屏蔽太过严厉，并不符合应用场景要求。因此模型一般使用之前介绍过的惩罚项来优化模型输出重复内容的问题。惩罚项虽然也降低模型输出重复内容的概率，但并不会完全禁止，是“软性惩罚”，在应用中比no-repeat-ngram要更合理。
 
-### 下标匹配方法
+### 下标匹配法
 no-repeat-ngram方法实际应该怎么求解呢？首先我想到的方法就是，每次生成token时，从输出序列头开始，一个子串一个子串的向后匹配，注意匹配时是在原串上进行遍历，无需创建新子串。设输出序列长度为L，生成token次数为M，no-repeat-ngram方法的n值为N。伪代码如下：
 
 ```python
@@ -299,24 +299,95 @@ timeit方法会将函数执行number次数，统计花费的总时间。按照�
 
 注意在不同电脑上的执行结果不同，例如部分电脑在最好场景下，下标匹配法可能也会比切片比较法稍快一点，但两者相差不大。下面我再给出用切片比较法实现的no-repeat-ngram伪代码：
 
+```python
+N = 4
+# 输出token序列
+output_token_ids = []
 
-### 增量索引+hash方法
-切片是 C 层操作，一次性复制 N-1 个指针；切片比手写内层循环快几倍。
+# 单次输出token时，no-repeat-ngram方法的处理函数
+def no_repeat_ngram(logits):
+  L = len(output_token_ids)
+  # 输出序列长度小于N时不处理
+  if L < N: return
+  # 前缀序列
+  prefix = output_token_ids[L - N + 1:]
+  # 遍历每个子串
+  for i in range(L - N + 1):
+    # 判断子串是否与前缀序列匹配
+    if output_token_ids[i:i + N - 1] == prefix:
+      # 匹配则对应的logit值设置为-inf
+      logits[output_token_ids[i + N - 1]] = -torch.inf
 
-但事实上使用的是增量子串构建+hash方法匹配。这个方法的伪代码：
+while True:
+  # 生成logits
+  logits = gen_logits()
+  # 禁止重复n-gram
+  no_repeat_ngram(logits)
+  # 获取tokenId
+  token_id = get_token(logits)
+  # 放入输出序列
+  output_token_ids.append(token_id)
+  # 符合条件则终止输出token
+  if isEnd(output_token_ids): break
+```
 
-todo 伪代码
+这种方法创建子串比较后丢弃，因此时间和空间复杂度上看起来更高。但注意因为使用后丢弃，所以空间也并没有耗费太大。当N看作常数时，复杂度与前面方法差距不大。
 
-todo 复杂度
+* 时间复杂度 O(M·L·N)
+* 时间复杂度 N看作常数 O(M·L)
+* 空间复杂度 O(N)
+* 空间复杂度 N看作常数 O(1)
 
-由于N的取值一般比较小，因此N直接作为复杂度常数项即可。这样几种方法的复杂度如下：
+### 增量索引+hash法
+观察前面切片比较法的代码，发现每次创建的都是重复的子串，每来一个新token，只有最后一个子串是真正新构建的。那能不能每步把创建的子串存下来，这样就无需重复创建了。同时子串的最后一个值有特殊作用，因此可以用一个key:value结构来保存，key为子串，value为包含同key的最后一个值的序列，我们用set避免多次存储相同值。这样的话还免去了每个子串比较的循环，直接用一次查找即可。我们直接看伪代码：
 
-todo 复杂度
+```python
+from collections import defaultdict
 
-由于xx原因，最后用xx方法
+N = 4
+# 输出token序列
+output_token_ids = []
+# 创建一个value为set的自动初始化的dict
+mp = defaultdict(set)
 
-GPU优化？
+# 单次输出token时，no-repeat-ngram方法的处理函数
+def no_repeat_ngram(logits):
+  L = len(output_token_ids)
+  # 输出序列长度小于N时不处理
+  if L < N: return
+  # 前缀序列起始下标
+  prefix = tuple(output_token_ids[L - N + 1:])
+  # 添加最后一个子串到dict中
+  mp[tuple(output_token_ids[L - N: -1])].add(output_token_ids[-1])
+  # 用前缀在dict中匹配
+  if not mp.get(prefix): return
+  # 找到则设置每个值对应的logit为-inf
+  for idnum in mp[prefix]:
+    logits[idnum] = -torch.inf
 
+while True:
+  # 生成logits
+  logits = gen_logits()
+  # 禁止重复n-gram
+  no_repeat_ngram(logits)
+  # 获取tokenId
+  token_id = get_token(logits)
+  # 放入输出序列
+  output_token_ids.append(token_id)
+  # 符合条件则终止输出token
+  if isEnd(output_token_ids): break
+```
+
+key:value结构我们使用dict，它的查找和赋值时间复杂度都使用hash方法，时间复杂度为O(1)。但list不能作为dict的key，因此要先转成tuple，相当于不允许变化的数组，再作为key。dict的value是set，第一次赋值需要初始化，这里直接使用defaultdict，当读取时自动执行初始化操作，使代码更简单。对应的时间和空间复杂度如下：
+
+* 时间复杂度 O(M·N)
+* 时间复杂度 N看作常数 O(M)
+* 空间复杂度 O(N*M)
+* 空间复杂度 N看作常数 O(M)
+
+可以看到，这个时间复杂度是这些方法中最快的，这得益于增量构建和hash方法，免去了每次生成子串和比较的消耗。但空间复杂度是最高的，因为需要存储所有历史生成的子串，因此是一个空间换时间的算法，但由于N一般较小，因此空间占用也不会很大。
+
+但实际上，很少有推理引擎会用这种方法解决问题。因为前面的方法都是“无状态”的，即不管什么阶段，哪怕之前已经生成了很多token，中间才开启这个方法，也能正常使用。但增量索引+hash方法需要维护一个子串的dict，就要从生成token开始维护这个状态。有状态相比无状态在引擎设计上要复杂很多，毕竟无法开箱即用。因此推理引擎倾向于只将重要且非常耗时的状态才额外维护，例如KV Cache。no-repeat-ngram方法并不流行，且每次重建也不太耗时，因此这种“不重要”的方法，就基本不会被维护进推理引擎中，而是依然使用切片比较法实现。
 
 ## 禁用词字典树
 包含AC自动机？
