@@ -395,14 +395,82 @@ key:value结构我们使用dict，它的查找和赋值时间复杂度都使用h
 
 我最先想到的方法就是，在大模型每次生成token时，枚举这些禁用token序列，其中最后一个token为后缀单独摘出。然后这写序列和等长的大模型输出token序列尾部进行比较，如果相等则设置单独摘出的那个token对应的logit值为-inf。
 
-这个流程是不是和no-repeat-ngram有点像？是的，它和no-repeat-ngram的区别在于不需要用历史输出构建禁用表，再加上禁用表的长度不是固定的。
+这个流程是不是和no-repeat-ngram有点像？是的它和no-repeat-ngram的做法比较接近，区别在于：不需要用历史输出构建禁用表；再加上禁用表的长度不是固定的。因此也可以参考no-repeat-ngram的优化方法，使用提前索引+hash方法实现。我们首先看伪代码：
 
+```python
+from collections import defaultdict
 
+# 预设禁用词token序列表
+f_list = [
+  [332, 234, 4653],
+  [4875, 486, 486, 87698],
+  [468, 465, 76],
+  [897, 432, 1325, 4684, 768, 46835],
+  # ...
+]
+# 创建一个value为set的自动初始化的dict
+# 数据示例 { tuple([332, 234]): 4653, tuple([4875, 486, 486]): 87698, ... }
+mp = defaultdict(set)
+# 禁用词token序列的长度-1表
+# 数据示例 [2, 3, 5, ... ]
+len_list = []
+# 输出token序列
+output_token_ids = []
 
+# 初始化处理禁用词token序列表
+def init_mp():
+  # 全局变量声明，防止后面的赋值修改成局部变量
+  global len_list
+  # 遍历禁用词序列表
+  for li in f_list:
+    # key序列本身减去最后一个元素 值为最后一个元素的set
+    mp[tuple(li[:-1])].add(li[-1])
+    # 添加当前序列长度到list种
+    len_list.append(len(li) - 1)
+  # 对序列长度list进行去重+升序排序
+  len_list = sorted(set(len_list))
 
+# 单次输出token时，禁用词处理函数
+def f_fun(logits):
+  # 输出token序列长度
+  L = len(output_token_ids)
+  # 从短到长遍历禁用词序列长度
+  for lilen in len_list:
+    if L < lilen: return
+    # 从输出token序列的尾部切出对应长度的序列
+    prefix = tuple(output_token_ids[-lilen:])
+    # 用前缀在dict中匹配
+    if not mp.get(prefix): continue
+    # 找到则设置每个值对应的logit为-inf
+    for idnum in mp[prefix]:
+      logits[idnum] = -torch.inf
 
-首先用语言描述最笨的办法怎么处理，然后再尝试参考no-repeat-ngram方法的切片和hash法，用这个写代码。
+def main():
+  init_mp()
+  while True:
+    # 生成logits
+    logits = gen_logits()
+    # 禁用词处理
+    f_fun(logits)
+    # 获取tokenId
+    token_id = get_token(logits)
+    # 放入输出序列
+    output_token_ids.append(token_id)
+    # 符合条件则终止输出token
+    if isEnd(output_token_ids): break
 
+main()
+```
+
+代码分为两部分，首先是禁用词序列处理，将序列处理成了dict的格式，key是序列tuple化的值，后面匹配就可以利用hash特性了。value为序列最后一个值，作用是设置对应的logits值为-inf。注意因为不同的禁用词序列长度各异，我们还整理了序列长度表，并进行了去重和排序。第二部分是每次生成token后进行匹配。由于长度不一，这时候我们根据序列长度表，每次切片出不同的前缀序列，进入dict中进行匹配，这里的流程就和no-repeat-ngram完全一致了。
+
+设输出序列长度为L，生成token次数为M，禁用词序列最大长度为N，序列长度表的长度为K，禁用词个数为D。对应复杂度为：
+
+* 时间复杂度 预处理 O(D·N)
+* 时间复杂度 推理时 O(M·K·N)
+* 空间复杂度 O(D·N)
+
+一般禁用词的长度最长也就是几十个token，因此“序列长度表的长度”最长也就是几十。K·N最多几百，也就是比较大的常数项。禁用词个数确实可能非常多，但预处理只在初始化时进行，甚至可以提前处理好，推理时直接使用。在推理中会遇到成千上万的用户，有无数次生成token，因此预处理耗费的这些时间在平均分到每次推理时，可以忽略不计。
 
 ### 字典树
 
