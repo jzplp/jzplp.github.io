@@ -674,22 +674,141 @@ AC自动机是用于解决多个模式串在一个序列串中的匹配问题，
 ```
 模式串1 root -> A -> B -> C -> D -> E
 模式串2 root -> B -> C -> D
+模式串3 root -> C -> D
 ```
 
 可以看到，模式串2是模式串1的中间部分，且是完全包含关系。但是这两个串因为起点不一样，所以路径在树中不重合。因此假设我们当前搜搜到模式串1的D位置时，实际上模式串2已经被完全匹配了，但是模式串1的D位置却没有isEnd标记，导致树没有认为匹配成功。
 
-但这时候，模式串1的D位置的回退指针，实际上是指向模式串2的D位置的。因此通过回退指针信息，是可以搜索出这种包含场景的。因此为了应对这个场景，我们需要在每次匹配后，都搜索一下当前结点对应回退指针链表，看看有没有哪个回退指针对应的结点上标记了isEnd。如果有则说明这个串被成功查找到了。
+但这时候，模式串1的D位置的回退指针，实际上是指向模式串2的D位置的。因此通过回退指针信息，是可以搜索出这种包含场景的。因此为了应对这个场景，我们需要在每次匹配后，都搜索一下当前结点对应回退指针链表，看看有没有哪个回退指针对应的结点上标记了isEnd。如果有则说明这个串被成功查找到了。这样也会导致匹配成功时，实际上可能同时匹配到多个模式串，例如搜到模式串1的D位置时，模式串2和3都被匹配到了。
 
 这里使用Python语言编写整个AC自动机的算法实现。注意构建回退指针的过程需要层序遍历树，即使用BFS方法。如果用DFS深度优先遍历，会导致深入到某个结点时，其它低层结点还没创建，不知道要回退到哪里。
 
-
 ```python
+from collections import deque
 
+# 预设模式串表
+f_list = [
+  [1,2,3,1,3],
+  [1,2,3,1,2,3],
+  [1,2,1,3],
+  [1,2,3,4,5],
+  [1,5]
+  # ...
+]
 
+# 被匹配的串
+list1 = [1,2,3,1,2,1,3,2,1,3,2]
+
+# 字典树结点
+class Node:
+  def __init__(self):
+    # 子结点指针
+    self.children = {}
+    # 结束标记 isEnd值为对应模式串，表示这个模式串结束
+    self.isEnd = None
+    # 回退指针
+    self.fail = None
+
+# 构建字典树
+def init_trie(f_list):
+  root = Node()
+  for fi in f_list:
+    node = root
+    for f in fi:
+      if f not in node.children:
+        node.children[f] = Node()
+      node = node.children[f]
+    node.isEnd = fi
+  return root
+
+# 构建回退指针
+def init_fail(root):
+  # BFS遍历需要的队列
+  q = deque()
+  # 根节点入队
+  q.append(root)
+  # 队列不为空则继续遍历
+  while q:
+    # 队头出队
+    node = q.popleft()
+    # 遍历每个子结点
+    for a in node.children:
+      # 先设置所有回退指针都为root
+      node.children[a].fail = root
+      # 根节点的子结点，回退指针固定为root
+      if node is not root:
+        # 起始回退指针
+        fail = node.fail
+        # 顺着回退指针链表依次回退尝试
+        while True:
+          if a in fail.children:
+            # 找到匹配和设置对应回退指针
+            node.children[a].fail = fail.children[a]
+            break
+          # 回退到root则结束
+          if fail is root: break
+          # 设置下一层回退
+          fail = fail.fail
+      # BFS 当前子结点加入到队列中
+      q.append(node.children[a])
+
+# 查找方法
+def search_AC(s1, root):
+  # 初始字典树结点位置
+  node = root
+  # 使用序号遍历，方便输出下标
+  for i in range(len(s1)):
+    # 循环遍历回退指针，找到匹配值
+    while True:
+      if s1[i] in node.children:
+        # 如果找到匹配，则更新当前结点位置
+        node = node.children[s1[i]]
+        break
+      # 遍历到root则退出，注意root也要参数匹配一次
+      if node is root: break
+      # 设置下一层回退
+      node = node.fail
+    # 遍历当前结点和回退指针，查找有无isEnd结点，即匹配成功
+    fail = node
+    # 当前位置可能匹配到多个模式串，因此用list
+    out_list = []
+    # 可以到root就结束，因为root本身不会是isEnd
+    while fail is not root:
+      if fail.isEnd:
+        # 当前模式串匹配成功
+        out_list.append(fail.isEnd)
+      # 设置下一层回退
+      fail = fail.fail
+    if len(out_list) > 0:
+      # 如果成功匹配，则输出尾元素下标和匹配的模式串序列
+      return (i, out_list)
+  return (-1)
+
+# AC自动机算法入口
+def aca(s1, f_list):
+  # 构建字典树
+  root = init_trie(f_list)
+  # 构建回退指针
+  init_fail(root)
+  # 实际查找并输出结果
+  print(search_AC(s1, root))
+
+aca(list1, f_list)
 ```
 
+代码实现本身并不算特别复杂。注意AC自动机的输出结果和结束条件可以有多种形式，例如是匹配到一个模式串就结束，还是找到串中所有的匹配等。这里为了适配大模型禁用词场景，将结束条件和输出结果这样定义：找到第一个匹配的模式串就停止向下查找，但是要找到以这个位置结束的所有匹配到的模式串。
 
+因为在大模型场景中，token每生成一次，AC自动机也随之前进一步，如果匹配成功则发现了禁用词的“前缀”，此时如果存在多个禁用词前缀，需要将所有的前缀都找到，并将对应后缀token全部禁用。当然如果匹配大模型场景，这里的实现代码要随之改动，具体就不列出了。
 
+最后再讨论一下复杂度问题。设被查找的序列长度为L，生成token次数为M，禁用词序列最大长度为N，序列长度表的长度为K，禁用词个数为D，树中最大子结点个数为E。这里空间复杂度依然是O(D·N)。时间复杂度则要分为三部分：构建字典树是O(D·N)；构建回退指针是O(D·N^2)，首先结点数最坏是D·N，对于每个结点，都要按照链表查找回退指针，最坏是N；查找过程首先要随着token生成M次，其中每次都要对照回退链表查找isEnd，最坏场景是N。因此总的复杂度结果是：
+
+* 时间复杂度 预处理：构建树+回退指针 O(D·N^2)
+* 时间复杂度 推理时 O(M·N)
+* 空间复杂度 O(D·N)
+
+### AC自动机优化
+优化本身性能
+指针太多性能差，也优化这个
 
 
 ### 字符串场景
