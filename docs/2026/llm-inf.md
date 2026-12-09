@@ -807,21 +807,211 @@ aca(list1, f_list)
 * 空间复杂度 O(D·N)
 
 ### AC自动机优化
-AC自动机在实际使用中还可以进行优化，进一步提升性能。这一节介绍几个简单的优化方式。第一个优化是：增加isEnd回退链表。
+AC自动机在实际使用中还可以进行优化，进一步提升性能。这一节介绍几个简单的优化方式。第一个优化是：【增加isEnd回退链表】。
 
 在前面的算法实现中，匹配时即使找到了回退指针，还是要继续遍历回退指针链表，因为要找到所有带isEnd的结点，如果找到则说明已经匹配到了模式串。但回退指针链表中，只有少部分结点带isEnd标记，因此查询时会浪费时间在重复遍历回退指针链表上。如果可以单独将带isEnd的fail结点表示出来，那么就不用浪费时间回退了。
 
 大部分人使用的做法是在构建回退指针时，同时做一个链表连接所有的isEnd的fail结点指针，这样查询时可以O(1)的时间找到第一个isEnd结点。只需要遍历一遍链表，就可以找到所有匹配到的模式串。我们大模型禁用词任务需要找到所有匹配到的禁用词，因此我们更激进一点，提前遍历好链表，直接把这个结点本身可以匹配成功的模式串指针用一个序列保存起来。当搜索到这个结点时，直接输出这个序列就是完整的禁用词匹配结果，不需要遍历链表。
 
 ```python
+from collections import deque
 
+# 预设模式串表
+f_list = [
+  [1,2,3,1,3],
+  [1,2,3,1,2,3],
+  [1,2,1,3],
+  [1,2,3,4,5],
+  [1,5]
+  # ...
+]
 
+# 被匹配的串
+list1 = [1,2,3,1,2,1,3,2,1,3,2]
+
+# 字典树结点
+class Node:
+  def __init__(self):
+    self.children = {}
+    # end_list 表示到这个结点可以匹配到的模式串表
+    self.end_list = []
+    self.fail = None
+
+# 构建字典树
+def init_trie(f_list):
+  root = Node()
+  for fi in f_list:
+    node = root
+    for f in fi:
+      if f not in node.children:
+        node.children[f] = Node()
+      node = node.children[f]
+    # 本结点对应的模式串
+    node.end_list.append(fi)
+  return root
+
+# 构建回退指针
+def init_fail(root):
+  q = deque()
+  q.append(root)
+  while q:
+    node = q.popleft()
+    for a in node.children:
+      node.children[a].fail = root
+      if node is not root:
+        fail = node.fail
+        while True:
+          if a in fail.children:
+            node.children[a].fail = fail.children[a]
+            break
+          if fail is root: break
+          fail = fail.fail
+      # 如果fail指针对应的结点有模式串，则本结点也要包含这些模式串
+      node.children[a].end_list.extend(node.children[a].fail.end_list)
+      q.append(node.children[a])
+
+# 查找方法
+def search_AC(s1, root):
+  node = root
+  for i in range(len(s1)):
+    while True:
+      if s1[i] in node.children:
+        node = node.children[s1[i]]
+        break
+      if node is root: break
+      node = node.fail
+    # 直接判断end_list就能知道匹配了哪些模式串
+    if len(node.end_list) > 0:
+      return (i, node.end_list)
+  return (-1, [])
+
+# AC自动机算法入口
+def aca(s1, f_list):
+  # 构建字典树
+  root = init_trie(f_list)
+  # 构建回退指针
+  init_fail(root)
+  # 实际查找并输出结果
+  print(search_AC(s1, root))
+
+aca(list1, f_list)
 ```
 
+可以看到，我们在构建回退指针时，同步将end_list，构建好，而且并没有顺着退回指针链表查找，而是直接使用fail指针对应结点的end_list。同时在匹配时去掉了匹配后依然继续遍历回退指针链表的流程，直接输出end_list即可，时间上并没有增加，反而减少了。但对应的，因为每个结点都要存end_list，最坏情况下每个结点都存所有的模式串指针。因此这是一个空间换时间的做法。
 
-优化本身性能
-指针太多性能差，也优化这个
+设被查找的序列长度为L，生成token次数为M，禁用词序列最大长度为N，序列长度表的长度为K，禁用词个数为D。总的复杂度结果是：
 
+* 时间复杂度 预处理：构建树+回退指针 O(D·N^2)
+* 时间复杂度 推理时 O(M·N)
+* 空间复杂度 O(N·D^2)
+
+失配时遍历回退指针链表，这对于Python来说是一个比较消耗性能的操作，而且对于计算机CPU来说，由于指针访问对流水线预测，寄存器缓存性能等都有影响。如果可以去掉匹配时遍历指针链表，对于时间复杂度和硬件性能都有提升。有的，这就是【trie图/DFA化，也有叫做goto表】。
+
+虽然名字很多，但核心思想都是一件事情，即匹配时不管遇到什么输入值，对应的回退结点也可以根据输入值确定的。如果我们可以在每个结点中将所有输入值对应的回退结点都列举完，那么匹配时就不需要再去找什么回退指针了，直接O(1)就可以完整回退。不管是大模型还是其它任务，词表一般都是固定可枚举的。这个方案一听就知道是一个空间换时间的做法。
+
+之前children只表示下一层结点。这次时候我们将children的含义拓展，不仅包含下一级结点，还包含回退时要回退的结点，匹配时直接从children查找一次即可，而且100%可以找到。这时候Trie就不再是一个树的含义了，变成了一个图状结构，因此也叫做“trie图”。我们直接上代码实现：
+
+```python
+from collections import deque
+
+# 预设模式串表，无重复和空串
+f_list = [
+  [1,2,3,1,3],
+  [1,2,3,1,2,3],
+  [1,2,1,3],
+  [1,2,3,4,5],
+  [1,5]
+  # ...
+]
+
+# 被匹配的串
+list1 = [1,2,3,1,2,1,3,2,1,3,2]
+
+# 词表，需保证包含模式串和匹配串所有值
+words = [1,2,3,4,5]
+
+# 字典树结点
+class Node:
+  def __init__(self):
+    self.children = {}
+    self.end_list = []
+    self.fail = None
+
+# 构建字典树
+def init_trie(f_list):
+  root = Node()
+  # root的回退指针还是root
+  root.fail = root
+  for fi in f_list:
+    node = root
+    for f in fi:
+      if f not in node.children:
+        node.children[f] = Node()
+      node = node.children[f]
+      # 初始化每个结点回退指针都为root
+      node.fail = root
+    node.end_list.append(fi)
+  return root
+
+# 构建trie图
+def init_fail(root):
+  q = deque()
+  q.append(root)
+  while q:
+    node = q.popleft()
+    # 遍历词表
+    for a in words:
+      # 如果这个词存在子结点
+      if a in node.children:
+        # 不是root结点（没有这个判断则会出现自己的fail是自己）
+        if node is not root:
+          # 直接设置fail指针查找一次即可，不用遍历因为肯定会找到
+          node.children[a].fail = node.fail.children[a]
+          node.children[a].end_list.extend(node.children[a].fail.end_list)
+        else:
+          # 父结点为root时，fail指针肯定是root
+          node.children[a].fail = root
+        q.append(node.children[a])
+      else:
+        # 不存在子结点，则把父节点fail指针对应词的子结点直接赋值
+        if node is not root:
+          node.children[a] = node.fail.children[a]
+        else:
+          node.children[a] = root
+
+# 查找方法
+def search_AC(s1, root):
+  node = root
+  for i in range(len(s1)):
+    # 查找一次即可，肯定能找到
+    node = node.children[s1[i]]
+    if len(node.end_list) > 0:
+      return (i, node.end_list)
+  return (-1, [])
+
+# AC自动机算法入口
+def aca(s1, f_list):
+  # 构建字典树
+  root = init_trie(f_list)
+  # 构建回退指针
+  init_fail(root)
+  # 实际查找并输出结果
+  print(search_AC(s1, root))
+
+aca(list1, f_list)
+```
+
+虽然是优化，但这次代码实现范围更简洁了。注意匹配单个词时，一个循环都没有！时间复杂度到了O(1)。但代价也是巨大的，每个结点都存了整个词表长度的dict。设被查找的序列长度为L，生成token次数为M，禁用词序列最大长度为N，序列长度表的长度为K，禁用词个数为D，词表长度为C。总的复杂度结果是：
+
+* 时间复杂度 预处理：构建树+回退指针 O(D·N·C)
+* 时间复杂度 推理时 O(M)
+* 空间复杂度 O(N·D·C)
+
+虽然单次生成的token时，只需要O(1)的复杂度即可匹配，但词表大小在大模型中可能几万甚至几十万，因此这个存储压力是非常大的。直接用上面的方法恐怕不行。对于这个问题，有些人采用惰性生成，即不单独构建trie图，而是每次失配时，实际找到了指针再放到children中，下次再有这个位置的匹配，就可以直接使用。还有一些方法会只存非root的回退指针，因为对于大词表来说，大部分回退指针值都是root，这样可以节约存储空间。还有一些方案会使用单独的“goto表”，即children和由回退指针构建的dict的字段分来存储，不混在一起。相关方法比较容易改造，这里就不再详细说明了。
+
+普通的AC自动机方法，因为自动机的状态（即树的结点个数）是有限的，因此被叫做“有限自动机”。而注意这里的有限是状态有限，被匹配的输入串可以是无限长度的。而经过trie图优化过的AC自动机，被叫做“确定性有限自动机”，即DFA（Deterministic Finite Automaton）。
+
+这里确定性，指的是状态和当前输入都明确时，转移到下一个状态是确定的。事实上，我们前面实现的普通AC自动机方法，就已经是一个“确定性有限自动机”了，只不过这个状态转移需要遍历回退指针链表才能找到。而优化过之后，只需要查询一次就找到下个状态了，更像DFA的标准实现做法，因此约定俗称，就把这个优化叫做DFA化了。
 
 ### 字符串场景
 同一个字符串可以被切分为不同的token，如果需要禁用某种字符串，需要枚举不同的token表示才行，如果用户自己枚举很容易漏下，因此还不如先转为字符串，然后对字符串进行处理，这样更简单。
