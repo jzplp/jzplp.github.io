@@ -1047,11 +1047,184 @@ aca(list1, f_list)
 
 最后禁用词字典树的每个结点只需要多输出一个前缀匹配成功的tokenId表即可。注意每个结点的tokenId表也要包含它的回退指针链表中每个结点对应的tokenId表，理由和前面AC自动机的匹配过程一样，即这个序列的中间结果，可能是其它序列的完整匹配。这个部分也可以提前构建好，最终匹配时无需回退。其它的像每个结点的后缀字节序列，词表字典树等，在算法预处理完之后就不需要了。甚至后缀字节序列等内容可以通过算法优化不需要保存。然后我们再来讲一下实际匹配时的场景：
 
-每次token生成时，AC自动机会用当前结点的的tokenId表，对logits值进行一遍过滤，如果命中则设置为-inf。然后推理引擎生成token。AC自动机此时会根据trie图找到下一个匹配的结点。可以看到，匹配过程依然非常简单，每生成一个token时，AC自动机本身依然是O(1)的时间复杂度。但预处理的过程就非常复杂了，对应的时间空间复杂度都比较高。由于预处理过程较麻烦，而且有很多优化方法，这里就不给出算法实现代码了。
+每次token生成时，AC自动机会用当前结点的的tokenId表，对logits值进行一遍过滤，如果命中则设置为-inf。然后推理引擎生成token。AC自动机此时会根据trie图找到下一个匹配的结点。可以看到，匹配过程依然非常简单，每生成一个token时，AC自动机本身依然是O(1)的时间复杂度。但由于每生成一个token，更新状态时需要前进token对应的字节数，因此还是有一个小循环。
 
-最后想说，虽然我们考虑了禁用词生成不同token的场景使用字节级别的方式去屏蔽，但还是屏蔽不完。比如中文禁用词可以用拼音形式写，可以有近义词，半角全角，中间加空格或其它符号，编码变体等等很多方式可以绕过，因此仅在token输出时的做禁用词控制，效果是不好的。因此很多模型都会在训练时进行针对性的训练，例如拒绝训练，安全RLHF等等，将拒绝回答变为模型内部的能力。
+使用这种方法，预处理的过程就非常复杂了，对应的时间空间复杂度都比较高，这里给出一个比较简单的代码实现供参考（有优化空间）。由于包含模型生成token逻辑，因此这里是Python伪代码：
 
-todo 看下要不要实现 感觉实现也有价值
+```python
+from collections import deque
+
+# 预设禁用词表，无重复和空串，每个模式串以字节序列表示
+f_list = [
+  [1,2,3,1,3],
+  [1,2,3,1,2,3],
+  [1,2,1,3],
+  [1,2,3,4,5],
+  [1,5]
+  # ...
+]
+# 字节表，需保证包含模式串/匹配串/token序列中的所有值
+chars = [1,2,3,4,5]
+# 下标表示tokenId，值表示这个token对应的字节序列
+tokens_list = [
+  [], # 为方便计算，0被弃用，下标从1开始
+  [1,2,3],
+  [1],
+  [4,5],
+  [2], [3], [4], [5]
+]
+
+# token字典树结点定义
+class TokenNode:
+  def __init__(self):
+    self.children = {}
+    self.isEnd = False
+    # 从本结点出发能走到哪些token
+    self.end_tokens = []
+
+# 禁用词字典树结点
+class FNode:
+  def __init__(self):
+    self.children = {}
+    self.fail = None
+    self.isEnd = False
+    # 路径字节值，初始化结束后可以丢弃
+    self.remain_list = []
+    # 本结点对应的结束token序列
+    self.tokens = []
+
+# 初始化token字典树
+def init_token_tree():
+  root = TokenNode()
+  # 遍历token表，构建常规字典树
+  for tokeni in range(1, len(tokens_list)):
+    token = tokens_list[tokeni]
+    node = root
+    for chr in token:
+      if chr not in node.children:
+        node.children[chr] = TokenNode()
+      node = node.children[chr]
+      # 将遍历到的tokenId记录到结点中
+      node.end_tokens.append(tokeni)
+    node.isEnd = True
+  return root
+
+# 初始化禁用词字典树
+def init_ac_tree():
+  root = FNode()
+  root.fail = root
+  # 根结点的路径字节值等于整个禁用词表
+  root.remain_list = f_list
+  # 遍历每个禁用词
+  for fi in f_list:
+    node = root
+    # 遍历每个字节
+    for i in range(len(fi)):
+      if fi[i] not in node.children:
+        node.children[fi[i]] = FNode()
+      node = node.children[fi[i]]
+      # 统一初始化fail指针为root
+      node.fail = root
+      if i + 1 < len(fi):
+        node.remain_list.append(fi[i+1:])
+    node.isEnd = True
+  return root
+
+# 对单个序列在token字典树中查找，找到则返回end_tokens
+def search_token_tree(list1, token_root):
+  # 从token_root开始查找token字典树
+  token_node = token_root
+  # 遍历序列中每个字节
+  for chr in list1:
+    # 如果字典树无法查找到这个序列，说明不匹配，返回空数组
+    if chr not in token_node.children:
+      return []
+    # 继续向下查找
+    token_node = token_node.children[chr]
+  return token_node.end_tokens
+
+# 对每个禁用词结点计算结束token
+def add_node_tokens(node, token_root):
+  # 对当前禁用词结点的 每个结束token序列 计算结束token
+  for fi in node.remain_list:
+    # 将找到的结束token合并
+    node.tokens.extend(search_token_tree(fi, token_root))
+  # 递归对每个子结点查找结束token
+  for a in node.children:
+    add_node_tokens(node.children[a], token_root)
+
+# 构建回退指针
+def init_fail(root):
+  q = deque()
+  q.append(root)
+  while q:
+    node = q.popleft()
+    # 遍历字节表
+    for a in chars:
+      # 如果这个词存在子结点
+      if a in node.children:
+        if node is not root:
+          node.children[a].fail = node.fail.children[a]
+        # 把回退指针链上的所有结束token也作为当前结点结束token
+        node.children[a].tokens.extend(node.children[a].fail.tokens)
+        q.append(node.children[a])
+      else:
+        if node is not root:
+          node.children[a] = node.fail.children[a]
+        else:
+          node.children[a] = root
+
+def init():
+  # 初始化token字典树
+  token_root = init_token_tree()
+  # 初始化禁用词字典树
+  root = init_ac_tree()
+  # 对禁用词字典树每个结点查找结束token
+  add_node_tokens(root, token_root)
+  # 构建回退指针
+  init_fail(root)
+  return root
+
+# 单次输出token时，禁用词处理
+def f_fun(logits, node):
+  # 对logits中命中的每个token设-inf
+  for id in node.tokens:
+    logits[id] = -torch.inf
+
+# 根据选中token更新状态
+def f_refresh(token_id, node):
+  # 遍历token对应的字节序列
+  for chr in tokens_list[token_id]:
+    # 对应的在树种更新结点
+    # 此时不用判断是否合法，因为不合法的数据在前面已经排除了
+    node = node.children[chr]
+  return node
+
+# 大模型输出的tokenId序列
+output_token_ids = []
+
+def main():
+  # 初始化算法
+  root = init()
+  node = root
+  while True:
+    # 生成logits
+    logits = gen_logits()
+    # 单次输出token时，禁用词处理
+    f_fun(logits, node)
+    # 获取tokenId
+    token_id = get_token(logits)
+    # 根据选中token更新状态
+    node = f_refresh(token_id, node)
+    # 放入输出序列
+    output_token_ids.append(token_id)
+    # 符合条件则终止输出token
+    if is_end(output_token_ids): break
+
+main()
+```
+
+虽然我们考虑了禁用词生成不同token的场景使用字节级别的方式去屏蔽，但还是屏蔽不完。比如中文禁用词可以用拼音形式写，可以有近义词，半角全角，中间加空格或其它符号，编码变体等等很多方式可以绕过，因此仅在token输出时的做禁用词控制，效果是不好的。因此很多模型都会在训练时进行针对性的训练，例如拒绝训练，安全RLHF等等，将拒绝回答变为模型内部的能力。
 
 ## 约束解码
 
