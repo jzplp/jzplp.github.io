@@ -6,7 +6,7 @@ const sidebarLists = [
     text: "2026",
     items: [
       {
-        text: "【AI】大模型推理时的置-inf（未完成）",
+        text: "【AI】大模型推理时屏蔽token的场景与算法：EOS、字典树、n-gram、KMP、AC自动机",
         link: "/2026/llm-inf",
         tags: ["AI"],
       },
