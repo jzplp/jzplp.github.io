@@ -3,6 +3,16 @@ import { defineConfig } from "vitepress";
 // 目录列表
 const sidebarLists = [
   {
+    text: "2027",
+    items: [
+      {
+        text: "【AI】大模型词表和分词器介绍和构建（未完成）",
+        link: "/2027/llm-vocabulary",
+        tags: ["AI"],
+      },
+    ],
+  },
+  {
     text: "2026",
     items: [
       {
