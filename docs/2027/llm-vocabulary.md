@@ -219,6 +219,44 @@ UTF-8字节值：195 166
 这就是为什么我们看词表中，没有一个中文，全都是ASCII字符和“乱码”的原因。这些映射关系虽然方便了人眼直接查看和用JSON表示，但实际上增加了理解成本，我个人认为不是很好用。但这是大模型起步时，GPT-2于2019年首创的映射方法，对应的映射关系函数名叫做bytes_to_unicode。这个映射关系虽然是约定俗成，但后来大家都使用这种方法，而且transformers等大模型训练推理工具内部也集成了这个方法，因此也就成了现在的样子。
 
 ### 映射方法实现
+前面描述的映射关系，是bytes_to_unicode这个函数提供的，这一节我们探究一下函数实现，看看转换关系是如何生成的。首先直接给出bytes_to_unicode的源码：
+
+```python
+def bytes_to_unicode():
+  bs = list(range(ord("!"), ord("~") + 1)) + \
+    list(range(ord("¡"), ord("¬") + 1)) + \
+    list(range(ord("®"), ord("ÿ") + 1))
+  cs = bs[:]
+  n = 0
+  for b in range(2**8):
+    if b not in bs:
+      bs.append(b)
+      cs.append(2**8 + n)
+      n += 1
+  cs = [chr(n) for n in cs]
+  return dict(zip(bs, cs))
+```
+
+理解这段代码，首先需要知道几个Python内置函数的作用：
+
+* `ord(c)` 返回字符c对应的Unicode码点数字。例如：`ord('a') = 97`
+* `2**8` 幂运算，即2^8 = 256
+* `chr(n)` 返回Unicode码点数字n对应的字符。例如：`chr(97) = 'a'`
+* `zip(a1, a2)` 将入参两个序列同一下标的元素两两组合成一个元组序列生成器。例如：`list(zip([1,2,3], [4,5,6])) = [(1,4),(2,5),(3,6)]`
+* `dict(zip(a1, a2))` dict接受zip返回的生成器，每个元素认为是(key, value)，生成dict对象。`dict(zip([1,2,3], [4,5,6])) = {1:4,2:5,3:6}`
+
+```python
+bs = list(range(ord("!"), ord("~") + 1)) + \
+  list(range(ord("¡"), ord("¬") + 1)) + \
+  list(range(ord("®"), ord("ÿ") + 1))
+print(bs)
+
+# 输出结果
+
+
+```
+
+首先看函数2-4行，创建了一个bs数组。数组内容为三段字符值数组的拼接。我们对照
 
 
 ## 词表文件介绍
