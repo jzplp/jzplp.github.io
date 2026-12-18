@@ -336,11 +336,59 @@ merges.txt里面包含了大模型分词时的合并规则，也是词表本身�
 事实上，词表本身的创建也是这个过程，首先从单字节token开始，一步一步合并为多字节，生成一个token。每一次合并都会在merges.txt留下一条合并规则。因此词表中所有多字节token，都能在merges.txt找到被合并的那条规则。（除了额外token）
 
 ### tokenizer_config.json
+tokenizer_config.json是分词器和模型相关的配置文件，一般transformers等大模型工具读取，用来识别分词器类型，提供对话模板，特殊token，一些其他配置等。tokenizer_config.json的配置内容如下：
+
+![](/2027/vocab-5.png)
+
+* add_bos_token 是否自动在开头加 bos_token(序列起始token)
+* add_prefix_space 分词前是否自动在输入字符串的最前面加空格
+* additional_special_tokens 特殊token列表
+* added_tokens_decoder 不在vocab.json中的额外token定义
+* bos_token 序列起始token
+* chat_template 对话模板定义
+* clean_up_tokenization_spaces 解码（token序列转换为文本字符串）时，是否删除多余的空格，例如标点符号之前
+* eos_token 序列结束token
+* errors 解码时如果无法转换为合法的utf-8字符时的行为，replace表示用“�”即U+FFFD替代非法字符
+* model_max_length 分词器支持的最长序列token数
+* pad_token 填充标记token 将不同用户的输入拼起来一起给大模型批量处理时，需要先将输入同意成一样长，中间填充pad_token
+* split_special_tokens 如果用户的正常输入中出现了和特殊Token完全匹配的子串，是作为普通token处理，还是作为特殊token处理。false表示作为特殊token处理
+* tokenizer_class 分词器类名 指示大模型应该选中哪种预设的分词器工具
+* unk_token 未知Token，当输入字符串中出现了无法被此表表示的字符时，会用这个token代替。Qwen3采用字节级别分词，不会出现这种场景
+
+其中added_tokens_decoder和additional_special_tokens等配置是额外词表相关。chat_template对话模板则是我们的输入字符串需要先套入模板，然后才能提交给分词器处理。这些我们会在后面单独说明.
 
 ### tokenizer.json
+tokenizer.json是另一部分的分词器配置。为什么同一个模型，分词器要分两个配置文件呢？这是因为tokenizer_config.json是大模型工具读取的，和模型相关的配置；tokenizer.json是分词器独立的配置，可以脱离transformers等大模型工具，直接由独立的分词器读取并进行分词。
 
+![](/2027/vocab-6.png)
+
+* version 配置版本，目前为1.0版
+* truncation truncation输入token超长时截断配置，null表示无需截断
+* padding batch批量处理时如何补齐长度，null表示不启用补齐
+* added_tokens 额外token列表，与tokenizer_config.json的added_tokens_decoder配置格式不同，但实际含义一致
+* normalizer 分词前对输入字符串进行处理的方法，NFC表示将展示效果相同，但可以组合成一个字符的形式进行组合，例如é可以由一个é字符组成，也可以由e和´两个字符组成
+* pre_tokenizer 分词器预处理配置
+* post_processor 分词器后处理配置
+* decoder 解码器配置
+* model 词表数据和分词算法配置
+  * type 指定分词算法
+  * dropout BPE Dropout概率
+  * unk_token 未知Token
+  * continuing_subword_prefix “非词首子词”的前缀，目前用不到
+  * end_of_word_suffix “词尾子词”的前缀，目前用不到
+  * fuse_unk 是否合并连续的未知Token，合并则仅输出一个
+  * byte_fallback 当字符不在词表中时，是否按UTF-8字节拆成字节级Token Qwen3已经是字节级别token，所以肯定在词表中
+  * ignore_merges 为true则如果预分词片段本身就是词表中的Token，就不再尝试BPE合并
+  * vocab vocab.json文件内容
+  * merges merges.txt文件内容
+
+由于tokenizer.json已经包含了vocab和merges，因此那两个独立文件不需要读取。大模型只需要读取tokenizer.json和tokenizer_config.json即可获取词表数据和分词器配置。
+
+其余包含了一些分词器算法配置和特殊case形式等，这个我们后面讲算法的时候再来描述。注意由于是不同的工具使用，因此tokenizer.json和tokenizer_config.json两个文件中有一些重复定义的数据。
 
 ## 特殊标记介绍
+
+## 对话模板
 
 ## 训练前词表生成
 使用BPE方法
