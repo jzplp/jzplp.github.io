@@ -386,7 +386,26 @@ tokenizer.json是另一部分的分词器配置。为什么同一个模型，分
 
 其余包含了一些分词器算法配置和特殊case形式等，这个我们后面讲算法的时候再来描述。注意由于是不同的工具使用，因此tokenizer.json和tokenizer_config.json两个文件中有一些重复定义的数据。
 
-## 特殊标记介绍
+## 额外token
+### 额外token介绍
+tokenizer_config.json文件的added_tokens_decoder属性中，包含26个额外的token定义。这些token并不在vocab.json和merges.txt中，因此并不是用分词算法生成出来的token，而是人工定义的词表字符串的token，每个都有特殊的作用。其中包含文本结束符，工具调用符，思考标记符等等。
+
+这些额外token并不是直接给用户看的，而是一种控制符号，指示模型或者Agent识别对应的场景或做出对应的行为。每个额外token对应的字符串都是人工定义的，尽量不和用户的输入相同。而且在分词器分词之前，需要首先对输入字符串查找，将额外token先识别出来。
+
+每个token的含义我们下面用表格单独介绍，这里首先介绍一下added_tokens_decoder中这些token的属性含义：
+
+* content 额外token对应的字符串，其中每个字符都是ASCII
+* lstrip 额外token的左边有空白符号时，是否将空白符号删除，不独立编码
+* rstrip 额外token的又边有空白符号时，是否将空白符号删除，不独立编码
+* normalized 分词前预处理方法(tokenizer.json的normalizer配置)在额外token查找之前(true)还是之后(false)进行
+* single_word 是否仅作为独立单词时才匹配。即如果额外token和别的单词字母之间无符号时，true不会将其作为额外token；false反之。例如特殊token为"ing"，working就是非独立单词场景。但Qwen3中所有额外token都被尖括号包裹，不会形成非独立单词，因此本配置无效。
+* special 是否为特殊token todo
+
+todo
+
+
+
+### 额外token表
 
 ## 对话模板
 
