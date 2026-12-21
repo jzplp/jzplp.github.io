@@ -325,11 +325,11 @@ const sidebarLists = [
   },
 ];
 
-// 需要隐藏的tag
-const hiddenTags =
-  process.env.NODE_ENV !== "production" ? [] : ["LIFE", "SUMMARY"];
-
 function handleConfig(list: Array<any>) {
+  // 需要隐藏的tag
+  const hiddenTags =
+    process.env.NODE_ENV === "production" ? ["LIFE", "SUMMARY"] : [];
+
   let flag = true;
   list.forEach((year) => {
     if (!year?.items.length) return;
