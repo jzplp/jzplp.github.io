@@ -435,6 +435,34 @@ lstrip,rstrip,normalized,single_word这四个属性在所有的额外token中都
 代码补全场景指的是使用VSCode等代码编辑工具自动补全代码使用，即光标放到代码中某个位置，插件会自动生成代码供选择，选择接受即可写到文件中。因为光标位置在文件中间，因此需要额外标识。代码仓库补全，指的是一个在多文件的代码工程中修改，工程中的代码文件会互相引用，补全时需要参考其它文件。代码补全相关场景后面会单独描述。最后的think是思考模式的标识，Agent将这两个标签内容作为思考模式的输出，提供给用户。
 
 ## 对话模板
+### Jinja介绍
+Qwen3中的对话模板，是使用Jinja2编写的，想要了解大模型对话模板，需要先了解Jinja2。Jinja2是基于Python编写的模板引擎，常见于Web服务开发，即经常用来编写HTML网页的模板。Jinja2是Python的包名，目前版本号已经是3.x了。首先我们在Python中试用一下Jinja2：
+
+```python
+from jinja2 import Template
+
+t_str = """
+你好，我是{{ name }}！
+我有{{ messages | length }}句话你说：
+{% for mes in messages -%}
+{{ loop.index }}: {{mes}}
+{% endfor -%}
+"""
+chat_template = Template(t_str);
+prompt = chat_template.render(
+    name='jzplp',
+    messages=['今天天气很好', '适合学习大模型', '这是模板数据']
+)
+print(prompt)
+```
+
+可以看到，Jinja的使用非常简单，首先定义一个字符串模板，里面可以包含一些简单的逻辑功能。渲染时提供对应的数据，就能得到对应的渲染结果字符串。这里简单介绍一下Jinja2的模板语法，这些语法会在对话模板中使用到。
+
+
+
+
+### 对话模板解析
+
 
 ## 训练前词表生成
 使用BPE方法

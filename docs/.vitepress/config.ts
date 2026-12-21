@@ -327,7 +327,7 @@ const sidebarLists = [
 
 // 需要隐藏的tag
 const hiddenTags =
-  process.env.NODE_ENV === "development" ? [] : ["LIFE", "SUMMARY"];
+  process.env.NODE_ENV !== "production" ? [] : ["LIFE", "SUMMARY"];
 
 function handleConfig(list: Array<any>) {
   let flag = true;
