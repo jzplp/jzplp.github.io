@@ -559,10 +559,76 @@ Jinja中还可以使用set定义变量，更新变量值与定义变量是同一
 
 ![](/2027/vocab-7.png)
 
-对应的
+模板可以直接使用前面对应的Jinja2渲染的Python代码直接渲染，渲染数据所需数据示例和结果如下：
 
+```python
+from jinja2 import Template
+
+t_str = open('./chat_template1.jinja').read()
+data = {
+  "messages": [
+    {"role": "system", "content": "你是一个有帮助的助手。"},
+    {"role": "user", "content": "你好"},
+    {"role": "assistant", "content": "你好！有什么可以帮你？"},
+    {"role": "user", "content": "请解释一下重力。"},
+    {"role": "assistant", "content": "重力是物体之间相互吸引的力。", "reasoning_content": "先给出简明定义"},
+    {"role": "user", "content": "再举一个例子"},
+    {"role": "assistant", "content": "<think>\n苹果落地最直观。\n</think>\n比如苹果从树上掉下来。"}
+  ],
+  "add_generation_prompt": True,
+  "enable_thinking": True
+}
+chat_template = Template(t_str);
+prompt = chat_template.render(**data)
+print(prompt)
+
+""" 输出结果
+<|im_start|>system
+你是一个有帮助的助手。<|im_end|>
+<|im_start|>user
+你好<|im_end|>
+<|im_start|>assistant
+你好！有什么可以帮你？<|im_end|>
+<|im_start|>user
+请解释一下重力。<|im_end|>
+<|im_start|>assistant
+重力是物体之间相互吸引的力。<|im_end|>
+<|im_start|>user
+再举一个例子<|im_end|>
+<|im_start|>assistant
+<think>
+苹果落地最直观。
+</think>
+
+比如苹果从树上掉下来。<|im_end|>
+<|im_start|>assistant
+"""
+```
+
+其中包含三个字段：messages表示用户和大模型多轮对话的数据序列；add_generation_prompt表示是否在输出中包含下一轮模型回复的起始标记；enable_thinking表示模型要不要开启思考模式。messages中每个元素的role表示对话的角色：user是用户；assistant是大模型；system是最开始给模型注入的系统提示。content表示对应角色的对话内容；reasoning_content是模型思考内容；当然思考内容也可以直接放到content中，用think标签包裹。think标签就是之前提到的额外token。
+
+再观察输出结果，发现每一轮对话内容都符合特殊的格式，即`<|im_start|>角色\n对话内容<|im_end|>\n`。注意这里的im_start和im_end就是前面提到的对话轮次起始/结束的额外token。大模型就是读取我们使用对话模板渲染后生成的字符串数据（再经过分词器分词）来获取对话上下文内容的。这里再根据前面对话模板中的行号，简单讲解一下模板逻辑：
+
+* 1-3行：第一轮对话如果是系统提示，则按照结构输出
+* 4-11行：找出最后一次用户的输入，元素下标记录到last_query_index中。这里先将messages倒序遍历，找到第一个content有值的user数据。无工具调用时，一般就是最后一条。
+* 12-41行：遍历messages，渲染每条对话
+  * 13-17行：设置content变量，放入本条对话数据
+  * 18-19行：如果角色是用户，或者是非首条的系统（一般不会出现），则按结构输出
+  * 20-40行：如果角色是模型时
+    * 21-29行：如果本条对话有reasoning_content数据则直接使用；如果content中存在思考标签，则将其从content中分离出来，作为reasoning_content。注意标签本身被丢弃了。注意这里要求think标签在前，模型真正的输出在后，否则模板会解析错误。
+    * 30-36行：如果当前数组下标大于最后一个用户输入的对话下标，即用户最后输入问题的轮次之后，还会存在模型的输出数据（如果这时候被放入模型要求输出，则一般只有工具调用会出现）。此时如果存在思考模式数据，则输出思考模式标签+思考数据，后跟模型回复内容。如果是最后一条但不存在思考模式数据，则也要输出空的思考标签。前面都不符合则按结构输出
+    * 37-39行：30-36行的false场景下，正常按照结构输出，但忽略思考数据，不输出。
+* 42-47行：如果add_generation_prompt为真，则输出下一轮模型回复的起始标记。如果enable_thinking为False，则在始标记中增加think标签。对模型来说，此时本轮已经“输出过思考模式标签”，就不会再次生成了。这样模型本身就不会输出思考数据了。
+
+通过对模板的分析可以看到，思考模式数据只有很少的情况下会输出，一般都是被直接忽略，不作为上下文的。因此messages数据中，实际上也不需要存储思考数据。
 
 ### 工具调用模板
+纯对话模板中，恢复增加工具调用部分，就是Qwen3模型用的完整模板了，整个模板数据如下图：
+
+![](/2027/vocab-8.png)
+![](/2027/vocab-9.png)
+
+
 
 
 ## 训练前词表生成
