@@ -628,8 +628,176 @@ print(prompt)
 ![](/2027/vocab-8.png)
 ![](/2027/vocab-9.png)
 
+首先提供下渲染模板所需数据的示例，重点在工具调用部分：
 
+```python
+import json
+from jinja2 import Environment
 
+# ensure_ascii=False 保留中文原文，不转Unicode字符
+def tojson(x, ensure_ascii=False):
+    return json.dumps(x, ensure_ascii=ensure_ascii)
+
+t_str = open("./chat_template.jinja", encoding="utf-8").read()
+data = {
+    "tools": [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "获取指定城市天气信息",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "city": {"type": "string", "description": "城市名称"},
+                    },
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_time",
+                "description": "获取指定城市的当前时间",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "city": {"type": "string", "description": "城市名称"}
+                    },
+                },
+            },
+        },
+    ],
+    "messages": [
+        {"role": "system", "content": "你是一个人工智能的助手。"},
+        {"role": "user", "content": "北京现在天气怎么样？几点了？"},
+        {
+            "role": "assistant",
+            "content": "",
+            "reasoning_content": "用户同时询问天气和时间，需要调用两个工具。",
+            "tool_calls": [
+                {"function": {"name": "get_weather", "arguments": {"city": "北京"}}},
+                {"function": {"name": "get_time", "arguments": '{"city": "北京"}'}},
+            ],
+        },
+        {
+            "role": "tool",
+            "content": '{"city": "北京", "condition": "晴"}',
+        },
+        {"role": "tool", "content": '{"city": "北京", "time": "14:30"}'},
+        {
+            "role": "assistant",
+            "content": "北京现在晴，18度，当地时间 14:30。",
+            "reasoning_content": "工具结果已齐全，整理回答。",
+        },
+    ],
+    "add_generation_prompt": True,
+    "enable_thinking": True,
+}
+
+# 创建Jinja环境
+env = Environment()
+# 用自定义的tojson覆盖内置过滤器
+env.filters["tojson"] = tojson
+# 从模板字符串编译出模板对象
+chat_template = env.from_string(t_str)
+prompt = chat_template.render(**data)
+print(prompt)
+```
+
+首先注意我们换了渲染方法，这是因为Jinja2默认的tojson方法会将其中的中文字符转为Unicode字符形式，效果是这样：`{"description": "\u83b7\u53d6`。模型直接读Unicode字符，效果肯定是下降的，因此在推理引擎中都会自定义tojson方法，这里我们也模仿推理引擎创建Jinja环境，覆盖tojson。
+
+然后我们查看渲染数据，首先多了一个tool参数，它的作用是描述Agent支持哪些工具。其中function是固定格式。其中name为工具名称；description为给大模型看的工具作用描述；parameters为JSON Schema，描述了调用工具所需入参的JSON规范。本例中列出了两个工具，查看天气和时间。
+
+messages参数也有变化。assistant角色中新加了一个参数：tool_calls。它表示模型当前希望调用的工具列表，可以并行调用多个工具。function是固定形式，其中name为调用的工具名称，arguments为提供给工具的参数。然后多了一个角色tool，它表示Agent接收工具调用之后，返回的调用结果输出。content中是字符串形式的JSON数据。
+
+我们注意到角色tool的输出中并没有工具名称或者id，那并行调用多个工具时，模型如何区分这是哪次工具调用的输出呢？答案是按照工具调用的顺序。首先assistant在tool_calls之后，需要等待工具调用完成，中间不能有其它对话。（如果此时用户输入了内容，就要等工具调用完成，或者抛弃工具调用任务）每个工具调用完成的时间不一致，但是在messages中回复的顺序必须和tool_calls中的顺序一致，即第一个调用的结果第一个输出；第二个调用的结果第二个输出。如果后面的工具提早返回了结果，则需要先等前面的工具输出到messages后再输出。通过这种方式，模型可以区分不同工具调用的结果。
+
+两个工具结果返回给大模型之后，思考并根据工具调用结果，最终输出文案给用户。我们再看一下，这个例子的模板渲染结果：
+
+```
+<|im_start|>system
+你是一个人工智能的助手。
+
+# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{"type": "function", "function": {"name": "get_weather", "description": "获取指定城市天气信息", "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "城市名称"}}}}}
+{"type": "function", "function": {"name": "get_time", "description": "获取指定城市的当前时间", "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "城市名称"}}}}}
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call><|im_end|>
+<|im_start|>user
+北京现在天气怎么样？几点了？<|im_end|>
+<|im_start|>assistant
+<think>
+用户同时询问天气和时间，需要调用两个工具。
+</think>
+
+<tool_call>
+{"name": "get_weather", "arguments": {"city": "北京"}}
+</tool_call>
+<tool_call>
+{"name": "get_time", "arguments": {"city": "北京"}}
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+{"city": "北京", "condition": "晴"}
+</tool_response>
+<tool_response>
+{"city": "北京", "time": "14:30"}
+</tool_response><|im_end|>
+<|im_start|>assistant
+<think>
+工具结果已齐全，整理回答。
+</think>
+
+北京现在晴，18度，当地时间 14:30。<|im_end|>
+```
+
+可以看到输出很长，而且在第一条系统提示中，还包含了一些工具调用提示，其中包含一些英文描述，是我们的数据中没有。这里我们翻译一下：
+
+* You may call one or more functions to assist with the user query.
+* 你可以调用一个或多个函数来协助处理用户请求。
+* You are provided with function signatures within `<tools></tools>` XML tags: `<tools>`
+* 可用函数的声明放在 `<tools></tools>` 标签中。
+* For each function call, return a json object with function name and arguments within `<tool_call></tool_call>` XML tags: `<tool_call>`
+* 每次调用函数时，请返回一个 JSON 对象，写明函数名和参数，并放在 `<tool_call></tool_call>` 标签中。
+
+通过翻译可以看到，这是在向大模型介绍工具调用功能。其中前两段英文后，就是tools数据中的两个工具声明的JSON字符串。后面是第三句英文，最后还跟着一个工具调用示例（并不是实际的工具调用）。看前面的对话模板，我们发现这些内容都是写死在对话模板中，固定提供给大模型的（除了工具声明）。
+
+```
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+```
+
+后面是正常对话流程，新增内容有`<tool_call>`是模型请求调用工具，`<tool_response>`是Agent工具调用结果的回复。这里再根据对话模板中的行号，简单讲解一下模板中工具调用相关逻辑：
+
+* 1-12行：给出工具声明时，工具声明和系统提示一起输出
+  * 2-5行：按照结构输出系统提示
+  * 6行：输出前两句英文
+  * 7-10行：将每个工具声明转成JSON字符串并输出
+  * 11行：输出第三局英文和固定的工具调用示例
+* 17-24行：找出最后一次用户的输入，元素下标记录到last_query_index中。注意假设用户输入包含`'<tool_response>`则认为是工具调用，不是用户输入。
+* 25-83行：遍历messages，渲染每条对话
+  * 33-71行：如果角色是模型时
+    * 52-70行：模型输出中包含tool_calls工具调用请求，则对于每个工具调用处理
+      * 54-56行：每个工具调用以及工具调用和content之间都要空行
+      * 57-59行：模板同时支持tool_calls元素为function形式或者不使用function的形式（兼容性考虑）
+      * 60-68行：将工具调用按照结构输出，前后包裹标签，中间构造了一个JSON字符串
+  * 72-82行：如果角色是tool时
+    * 73-75行：如果工具调用结果是第一条对话，或者上一条不是工具调用结果，则输出对话起始token以及user。
+    * 76-78行：按照结构输出工具调用结果
+    * 79-81行：如果工具调用结果时最后一条对话，或者下一条对话并不是工具调用结果，则输出对话结束token。
+
+模板中最奇怪的地方在于，虽然数据角色是tool，但渲染给大模型时，角色改成了user。这可能也是历史原因和训练习惯导致。其它对话一般都是每一条message都有独立的对话起始结束token。但角色是tool时却不一样，它会把相邻的tool对话用起始结束token包裹起来，展示给大模型时是一条对话。这样做的原因和前面使用控制工具调用结果顺序的原因类似，是希望模型可以简单的接收工具调用结果。如果哪次返回一条模型就接收一条独立的对话，这样会让工具调用碎片化，让模型并行调用工具和分析对话成为更困难的任务。
 
 ## 训练前词表生成
 使用BPE方法
