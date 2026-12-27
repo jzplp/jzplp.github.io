@@ -366,7 +366,7 @@ tokenizer.json是另一部分的分词器配置。为什么同一个模型，分
 * truncation truncation输入token超长时截断配置，null表示无需截断
 * padding batch批量处理时如何补齐长度，null表示不启用补齐
 * added_tokens 额外token列表，与tokenizer_config.json的added_tokens_decoder配置格式不同，但实际含义一致
-* normalizer 分词前对输入字符串进行处理的方法，NFC表示将展示效果相同，但可以组合成一个字符的形式进行组合，例如é可以由一个é字符组成，也可以由e和´两个字符组成
+* normalizer 分词前对文本进行规范化处理，具体方法和作用后面单独描述
 * pre_tokenizer 分词器预处理配置
 * post_processor 分词器后处理配置
 * decoder 解码器配置
@@ -799,10 +799,27 @@ For each function call, return a json object with function name and arguments wi
 
 模板中最奇怪的地方在于，虽然数据角色是tool，但渲染给大模型时，角色改成了user。这可能也是历史原因和训练习惯导致。其它对话一般都是每一条message都有独立的对话起始结束token。但角色是tool时却不一样，它会把相邻的tool对话用起始结束token包裹起来，展示给大模型时是一条对话。这样做的原因和前面使用顺序识别工具调用结果的原因类似，是希望模型可以简单的接收工具调用结果。如果哪次返回一条模型就接收一条独立的对话，这样会让工具调用碎片化，让模型并行调用工具和分析对话成为更困难的任务。
 
-## 预处理和预切分
-介绍完了词表和对话模板后，我们终于可以了解分词器算法了。但在真正分词之前，首先要对输入的文案，即“语料”做预处理和预切分。这部分在生成词表和使用词表分词时都需要进行，且处理效果需要保持一致。
+## 规范化和预切分
+介绍完了词表和对话模板后，我们终于可以了解分词器算法了。但在真正分词之前，首先要对输入的文本，即“语料”做规范化和预切分。这部分在生成词表和使用词表分词时都需要进行，且处理效果需要保持一致。
 
-### 语料预处理
+### 规范化
+首先是规范化处理，对应tokenizer.json中的normalizer配置。type表示使用的规范化方法，有很多种方法可以选择，这里列举如下：
+
+* NFD: 规范分解
+* NFC: 规范分解组合
+* NFKD: 兼容分解
+* NFKC: 兼容分解组合
+* Lowercase: 所有大写字母转小写字母
+* StripAccents: 过滤属于标记类别的字符（本身是组合字符的需要先分解成两个字符，例如使用规范分解。否则不会被过滤）
+* Strip: 移除文本开头或结尾的空白字符（通过strip_left和strip_right参数控制）
+* Replace: 将文本中匹配pattern参数（字符串或正则表达式）的部分替换为指定的content参数
+* Nmt: Google神经机器翻译的规范化流程
+* BertNormalizer: BERT模型的规范化流程
+* Precompiled: 将文本的每个字节映射为一个可见的Unicode字符
+* Prepend: 在文本开头添加一个指定的前缀字符串
+* Sequence: 组合工具，可以将多个规范化方法组合使用，且串联依次执行
+
+
 
 ### 预切分
 
