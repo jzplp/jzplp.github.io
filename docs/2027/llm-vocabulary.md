@@ -805,10 +805,10 @@ For each function call, return a json object with function name and arguments wi
 ### 规范化
 首先是规范化处理，对应tokenizer.json中的normalizer配置。type表示使用的规范化方法，有很多种方法可以选择，这里列举如下：
 
-* NFD: 规范分解
-* NFC: 规范分解组合
-* NFKD: 兼容分解
-* NFKC: 兼容分解组合
+* NFD: 规范等价分解
+* NFC: 规范等价组合
+* NFKD: 兼容等价分解
+* NFKC: 兼容等价组合
 * Lowercase: 所有大写字母转小写字母
 * StripAccents: 过滤属于标记类别的字符（本身是组合字符的需要先分解成两个字符，例如使用规范分解。否则不会被过滤）
 * Strip: 移除文本开头或结尾的空白字符（通过strip_left和strip_right参数控制）
@@ -819,7 +819,38 @@ For each function call, return a json object with function name and arguments wi
 * Prepend: 在文本开头添加一个指定的前缀字符串
 * Sequence: 组合工具，可以将多个规范化方法组合使用，且串联依次执行
 
+这里先介绍一下配置形式，当只配置一种规范化方法时，可以像Qwen3那样用一个对象作为normalizer属性值。如果希望同时生效多种方法，需要使用Sequence工具，内部的normalizers属性是一个数字，可以包含多个配置对象，运行时会从前向后顺序执行，一个方法结束了之后，将处理过的语料输入给另一个规范化方法继续执行。同时和type同一层级可以设置该方法的参数。配置示例如下：
 
+```python
+# 单方法形式
+{
+  "normalizer": {
+    "type": "NFC"
+  }
+}
+
+# 多个方法使用Sequence
+{
+  "normalizer": {
+    "type": "Sequence",
+    "normalizers": [
+      { "type": "NFD" },
+      { "type": "Lowercase" },
+      {
+        "type": "Replace",
+        "pattern": { "Regex": "\\s+" },
+        "content": " "
+      }
+    ]
+  }
+}
+```
+
+NFD, NFC, NFKD, NFKC这四种方法属于一个类别，叫做Unicode规范化，这里介绍一下。其中规范等价是指的同一个Unicode字符有不同的编码或者组合方式，比如重音符号等。é是一个字符，它的编码为U+00E9；但它也可以表示为两个字符：e的U+0065和◌́ U+0301，即字母和符号分开。这两种就是规范等价形式。NFD规范等价分解就是将所有这种字符都分解成多个字符组合的形式。NFC规范等价组合则是先进行规范等价分解，再组合成单个字符。
+
+兼容等价指的是同一个字符的全角半角形式；数字上标下标和对应的数字形式（2和²）；连字和分开形式（ﬁ和fi）数字和圆圈数字形式（①和1）等等。NFKD兼容等价分解是将这些字符转换为等价的兼容形式，同时也做规范分解。NFKC兼容等价组合则是同时做兼容等价分解+NFC规范等价组合。兼容等价没有“组合形式”。
+
+很多规范化方法都会影响文案的语义，例如转换大小写可能将商标专有名词改掉；数字上标转换为正常数字可能会改掉数值，例如5²修改成52，含义完全不同等等。因此大部分大模型都会尽量减少规范化的方法，希望保持文案语义。像Qwen3就只使用了NFC作为规范化方法，只是合并了Unicode规范等价的字符，这样完全不影响语义，且节约了处理的字符串长度和token数量。
 
 ### 预切分
 
