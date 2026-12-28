@@ -853,9 +853,84 @@ NFD, NFC, NFKD, NFKC这四种方法属于一个类别，叫做Unicode规范化�
 很多规范化方法都会影响文案的语义，例如转换大小写可能将商标专有名词改掉；数字上标转换为正常数字可能会改掉数值，例如5²修改成52，含义完全不同等等。因此大部分大模型都会尽量减少规范化的方法，希望保持文案语义。像Qwen3就只使用了NFC作为规范化方法，只是合并了Unicode规范等价的字符，这样完全不影响语义，且节约了处理的字符串长度和token数量。
 
 ### 预切分
-预切分对应tokenizer.json中的pre_tokenizer配置项。配置形式和normalizer类似，可以传入一个dict，其中type表示方法名，其它是对应方法的参数。也可以使用Sequence对多个预切分方法串联组合使用，只不过方法序列的属性名改成了pretokenizers。还有post_processor和decoder等等，也是类似的配置形式，后面不再赘述了。
+预切分对应tokenizer.json中的pre_tokenizer配置项。它的输入为整个文案字符串，输出为切分后的小字符串序列，这就是预切分的作用。后续分词算法会以小字符串作为分词的文案，分词器并不会跨字符串分词。
 
-虽然配置形式一致，但方法却不一样。Qwen3这里使用了两个方法
+pre_tokenizer的配置形式和normalizer类似，可以传入一个dict，其中type表示方法名，其它是对应方法的参数。也可以使用Sequence对多个预切分方法串联组合使用，只不过方法序列的属性名改成了pretokenizers。还有post_processor和decoder等等，也是类似的配置形式，后面不再赘述了。
+
+虽然配置形式一致，但方法却不一样，不同的分词算法会采用不同的预切分方法。Qwen3使用Byte-Level BPE算法分词，因此这里使用了两个方法：Split负责预切分整个文案，ByteLevel负责转换成字节形式。这里我们重点介绍Split；ByteLevel等介绍Byte-Level BPE算法时再讲。Split方法有这些属性：
+
+* pattern 切分模式，有字符串和正则两种
+* behavior 匹配到的分隔符如何处理，有几种取值：Removed/Isolated/MergedWithPrevious/MergedWithNext/Contiguous
+* invert 为true时反转，behavior值为部分场景时有效
+
+```python
+# 字符串用法
+{
+  "pattern": {
+    "String": "123"
+  },
+}
+# 正则表达式用法
+{
+  "pattern": {
+    "Regex": "[0-9]+"
+  },
+}
+```
+
+不管是字符串，还是正则表达式，配置的都是切分的分隔符，会对整个输入字符串进行多次查找和切分。第一次查找从头开始，第二次查找从第一次查找切分的末尾继续查找，一直到整个输入字符串查找完成。正则表达式也是整个匹配，(xx)这种括号形式的正则分组是不会被预切分处理的。
+
+这里我们以一个字符串"ab#cd##e"为例，展示不同behavior的匹配效果。这里给出配置示例和不同配置项的结果：
+
+```python
+{
+  "pattern": {
+    "String": "#"
+  },
+  behavior: 'Isolated',
+  invert: False
+}
+```
+
+| behavior取值 | 说明 | 切分结果 |
+| - | - | - |
+| Isolated | 保留分隔符 | "ab","#","cd","#","#","e" |
+| Removed | 丢弃分隔符 | "ab","cd","e" |
+| MergedWithPrevious | 将分隔符加到前一个片段末尾 | "ab#","cd#","#","e" |
+| MergedWithNext | 将分隔符加到后一个片段开头 | "ab","#cd","#","#e" |
+| Contiguous | 将连续的分隔符合并为一个片段 | "ab","#","cd","##","e" |
+
+通过例子可以看到，behavior取值就是对于查找到的分隔符如何处理的约定。invert则是反转behavior的配置。例如behavior取值为Removed丢弃分隔符，加上invert为true时就是保留分隔符，丢弃分隔出来的片段。invert为true时的匹配效果如下：
+
+| behavior取值 | invert为true时说明 | 切分结果 |
+| - | - | - |
+| Isolated | invert值无作用 | "ab","#","cd","#","#","e" |
+| Removed | 保留分隔符，丢弃分隔出来的片段 | "#","#","#" |
+| MergedWithPrevious | 相当于MergedWithNext | "ab","#cd","#","#e" |
+| MergedWithNext | 相当于MergedWithPrevious | "ab#","cd#","#","e" |
+| Contiguous | invert值无作用 | "ab","#","cd","##","e" |
+
+### Qwen3的预切分正则
+Qwen3使用的预切分Split方法包含一个大正则字符串，我们分析一下，这个字符串究竟在做什么。首先给出Split方法配置：
+
+```python
+{
+  "type": "Split",
+  "pattern": {
+    "Regex": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+  },
+  "behavior": "Isolated",
+  "invert": false
+}
+```
+
+这个正则字符串，是被|分隔成了7个部分，按照短路求值的规则分别进行尝试匹配，如果前一个匹配成功就结束本次匹配，如果不成功则尝试下一个部分。这里分别介绍一下7个部分：
+
+`(?i:'s|'t|'re|'ve|'m|'ll|'d)`
+
+
+
+
 
 
 
