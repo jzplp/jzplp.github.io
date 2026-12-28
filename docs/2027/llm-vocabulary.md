@@ -367,7 +367,7 @@ tokenizer.json是另一部分的分词器配置。为什么同一个模型，分
 * padding batch批量处理时如何补齐长度，null表示不启用补齐
 * added_tokens 额外token列表，与tokenizer_config.json的added_tokens_decoder配置格式不同，但实际含义一致
 * normalizer 分词前对文本进行规范化处理，具体方法和作用后面单独描述
-* pre_tokenizer 分词器预处理配置
+* pre_tokenizer 分词器预切分配置
 * post_processor 分词器后处理配置
 * decoder 解码器配置
 * model 词表数据和分词算法配置
@@ -853,6 +853,10 @@ NFD, NFC, NFKD, NFKC这四种方法属于一个类别，叫做Unicode规范化�
 很多规范化方法都会影响文案的语义，例如转换大小写可能将商标专有名词改掉；数字上标转换为正常数字可能会改掉数值，例如5²修改成52，含义完全不同等等。因此大部分大模型都会尽量减少规范化的方法，希望保持文案语义。像Qwen3就只使用了NFC作为规范化方法，只是合并了Unicode规范等价的字符，这样完全不影响语义，且节约了处理的字符串长度和token数量。
 
 ### 预切分
+预切分对应tokenizer.json中的pre_tokenizer配置项。配置形式和normalizer类似，可以传入一个dict，其中type表示方法名，其它是对应方法的参数。也可以使用Sequence对多个预切分方法串联组合使用，只不过方法序列的属性名改成了pretokenizers。还有post_processor和decoder等等，也是类似的配置形式，后面不再赘述了。
+
+虽然配置形式一致，但方法却不一样。Qwen3这里使用了两个方法
+
 
 
 ## 字符级别BPE
