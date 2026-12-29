@@ -4,13 +4,7 @@ import { defineConfig } from "vitepress";
 const sidebarLists = [
   {
     text: "2027",
-    items: [
-      {
-        text: "【AI】大模型词表和分词器介绍和构建（未完成）",
-        link: "/2027/llm-vocabulary",
-        tags: ["AI"],
-      },
-    ],
+    items: [],
   },
   {
     text: "2026",
@@ -19,6 +13,11 @@ const sidebarLists = [
         text: "【2026年度总结】（未完成）",
         link: "/2025/2025-summary",
         tags: ["SUMMARY"],
+      },
+      {
+        text: "【AI】大模型词表和分词器介绍和构建（未完成）",
+        link: "/2026/llm-vocabulary",
+        tags: ["AI"],
       },
       {
         text: "【AI】大模型推理时屏蔽token的场景与算法：EOS、字典树、n-gram、KMP、AC自动机",
