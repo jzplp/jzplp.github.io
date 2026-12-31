@@ -1094,12 +1094,30 @@ a ab ab c aba 合并aba
 
 可以看到，上面的例子中包含了两个“aba”这个子串，但是前一个子串最终出现在多个token里，但是后一个却最终组合为aba的单个token。这就是上下文不同，生成的token序列也不同。
 
-### byte fallback
+## OOV问题
+### unk_token
+Unicode字符数量非常非常多，而且还在不断增加中，例如各类语言的扩展字符或者Emoji字符等。这意味着我们不能将整个Unicode字符全部放到词表中，因为如果放了会导致词表会非常大，而且有很多基本不会用到的字符，放了也意义不大。
+
+这时候，如果训练或推理时，模型读取的输入文本中存在没有在词表中的Unicode字符，这个就是OOV问题，英文全称叫做Out Of Vocabulary，中文也叫做“未登录词”。OOV问题仅在字符级别BPE分词算法中会发生，Qwen3使用的Byte-Level BPE时没有OOV问题的。
+
+在字符级别BPE中，模型应该如何处理未登录词呢？最简单的方法，就是使用unk_token。
+
+
+
+
 
 oov 未登录词 unk
+### byte fallback
+
+
+比较unk_token和byte fallback的优劣势
+
 ## Byte-level BPE
 
 ## 总结
+画一个流程图
+注意额外token不参与分词，在规范化之前就先处理好
+
 
 ## 参考
 - 【AI】一文读懂大模型生态：分类/参数/结构/训练/GPU/评测/排行/社区\
